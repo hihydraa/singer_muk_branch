@@ -7,7 +7,6 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- SheetJS for Excel export -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <style>
     html, body { height: 100%; margin: 0; }
@@ -30,7 +29,6 @@
         <label class="text-xs text-gray-600">ผู้จัดการมิเตอร์ (Manager)
           <select id="managerFilter" class="w-full mt-1 rounded-lg border-gray-300 text-sm"></select>
         </label>
-        <!-- เปลี่ยนจาก Truck → Route Day -->
         <label class="text-xs text-gray-600">วันเดินรถ (Route Day)
           <select id="dayFilter" class="w-full mt-1 rounded-lg border-gray-300 text-sm"></select>
         </label>
@@ -96,17 +94,17 @@
 
     // ── สีตามวัน (TH) ─────────────────────────────────────
     const DAY_COLOR = {
-      'อาทิตย์':'#F97316', // orange
-      'จันทร์':'#F59E0B',   // amber
-      'อังคาร':'#0EA5E9',   // sky
-      'พุธ':'#10B981',      // emerald
-      'พฤหัสบดี':'#8B5CF6', // violet
-      'ศุกร์':'#EF4444',    // red/rose
-      'เสาร์':'#A855F7'     // fuchsia/purple
+      'อาทิตย์':'#F97316',
+      'จันทร์':'#F59E0B',
+      'อังคาร':'#0EA5E9',
+      'พุธ':'#10B981',
+      'พฤหัสบดี':'#8B5CF6',
+      'ศุกร์':'#EF4444',
+      'เสาร์':'#A855F7'
     };
     const getDayColor = (day) => DAY_COLOR[String(day||'').trim()] || '#16a34a';
 
-    // ---------- แปลงสถานะ (อังกฤษ -> ไทย) ----------
+    // ---------- สถานะ (อังกฤษ → ไทย) ----------
     function mapStatusTH(raw){
       if(raw==null) return "";
       const s = String(raw).trim();
@@ -155,12 +153,22 @@
       </div>`;
     }
 
-    function passFilters(item){
+    // ---------- ฟิลเตอร์ (แยก Customer / Lead) ----------
+    function passFiltersCustomer(item){
       const b=branchFilter.value, m=managerFilter.value, d=dayFilter.value, s=statusFilter.value;
       if(b && (item.branch||'')!==b) return false;
       if(m && (item.manager_incharge||'')!==m) return false;
-      if(d && (item.route_day||'')!==d) return false;            // NEW: filter by route_day
+      if(d && (item.route_day||'')!==d) return false;   // route_day ใช้กับลูกค้าเท่านั้น
       if(s && (item._statusTH||'')!==s) return false;
+      return true;
+    }
+    function passFiltersLead(item){
+      const b=branchFilter.value, m=managerFilter.value, s=statusFilter.value;
+      // ไม่กรองด้วย route_day เพื่อให้ Leads แสดงเป็นดีฟอลต์
+      if(b && (item.branch||'')!==b) return false;
+      if(m && (item.manager_incharge||'')!==m) return false;
+      // ให้ statusFilter มีผลกับ leads ด้วย (ถ้าไม่ต้องการ ให้คอมเมนต์บรรทัดนี้)
+      if(s && (item._statusTH||item.status||'')!==s) return false;
       return true;
     }
 
@@ -172,7 +180,7 @@
       sumLost.textContent   = customers.filter(c => (c._statusTH||'')==='ลูกค้าหาย').length;
     }
 
-    // Map + Layers
+    // ---------- Map + Layers ----------
     const map = L.map('map');
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
     const layerCustomers=L.layerGroup().addTo(map),
@@ -185,7 +193,7 @@
     function render(){
       layerCustomers.clearLayers();layerLeads.clearLayers();layerTrucks.clearLayers();layerLines.clearLayers();
 
-      // Trucks (คงเดิม)
+      // Trucks
       data.trucks.forEach(t=>{
         const lat=+ (t.latitude||t.lat||t.lattitude), lng=+ (t.longitude||t.lng||t.longtitude||t.lon);
         if(!isFinite(lat)||!isFinite(lng)) return;
@@ -195,8 +203,8 @@
           .addTo(layerTrucks);
       });
 
-      const cust = data.customers.filter(passFilters);
-      const leads = (toggleLeads.checked? data.leads: []).filter(passFilters);
+      const cust  = data.customers.filter(passFiltersCustomer);
+      const leads = toggleLeads.checked ? data.leads.filter(passFiltersLead) : [];
 
       // Customers : สีตาม route_day
       cust.forEach(c=>{
@@ -215,7 +223,7 @@
         m.on('click',()=>{ m.bindPopup(popupHtml(c,'customer'), {autoClose:true, closeOnClick:true, className:'my'}).openPopup(); });
       });
 
-      // Leads + nearest truck (คงเดิม)
+      // Leads + nearest truck
       const wantNearest = toggleNearest.checked;
       leads.forEach(l=>{
         const lat=+ (l.latitude||l.lat||l.lattitude), lng=+ (l.longitude||l.lng||l.longtitude||l.lon);
@@ -254,29 +262,27 @@
           fetchSheet(SHEETS.settings), fetchSheet(SHEETS.customers), fetchSheet(SHEETS.leads), fetchSheet(SHEETS.trucks)
         ]);
 
-        // แปลงสถานะลูกค้า → ไทย
         const customersData = customersRaw.map(c => ({ ...c, _statusTH: mapStatusTH(c.status) }));
-
         data={settings, customers: customersData, leads, trucks};
 
-        // ตั้งค่า Center
+        // Center
         const findVal = key => (settings.find(r => (r.key||r.Key||r.setting||'').toString().toUpperCase()===key) || {}).value;
         const cLat = parseFloat(findVal('CENTER_LAT')||16.43),
               cLng = parseFloat(findVal('CENTER_LNG')||103.49),
               zoom = parseInt(findVal('ZOOM')||9);
         map.setView([cLat,cLng], zoom);
 
-        // ตั้งค่าตัวเลือกในฟิลเตอร์
+        // Filters
         const setOpts=(el,opts)=>{ el.innerHTML=''; el.append(new Option('ทั้งหมด','')); opts.forEach(o=>el.append(new Option(o,o))); };
         setOpts(branchFilter,  uniqueSorted([ ...customersData.map(c=>c.branch), ...leads.map(l=>l.branch) ]));
         setOpts(managerFilter, uniqueSorted([ ...customersData.map(c=>c.manager_incharge), ...trucks.map(t=>t.manager_incharge) ]));
-        setOpts(dayFilter,     uniqueSorted(customersData.map(c=>c.route_day))); // NEW: วันเดินรถ
+        setOpts(dayFilter,     uniqueSorted(customersData.map(c=>c.route_day)));
 
         render();
       }catch(err){ showError(err.message||String(err)); }
     }
 
-    // ── Google-style Pin (SVG) ─────────────────────────────
+    // ── Google-style Pin (SVG)
     function makePinIcon(colorHex){
       const c = (colorHex||'#EF4444').replace('#','');
       const svg = `
@@ -300,11 +306,11 @@
       });
     }
 
-    // ---------- Export (filtered) to Excel : เพิ่ม route_day และชื่อไฟล์ ----------
+    // ---------- Export (filtered) ----------
     function exportFilteredToExcel(){
       try{
-        const filteredCustomers = data.customers.filter(passFilters);
-        const filteredLeads = (toggleLeads.checked ? data.leads : []).filter(passFilters);
+        const filteredCustomers = data.customers.filter(passFiltersCustomer);
+        const filteredLeads     = (toggleLeads.checked ? data.leads.filter(passFiltersLead) : []);
 
         const customerColumns = [
           ['customer_id','Customer ID'],
@@ -365,7 +371,7 @@
       }
     }
 
-    // UI
+    // ---------- UI ----------
     btnRefresh.onclick = ()=>loadAndRender(true);
     btnReset.onclick = ()=>{ [branchFilter,managerFilter,dayFilter,statusFilter].forEach(el=>el.value=""); render(); };
     [branchFilter,managerFilter,dayFilter,statusFilter,toggleLeads,toggleNearest].forEach(el=> el.addEventListener('change',render));
