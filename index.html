@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- NEW: SheetJS for Excel export -->
+  <!-- SheetJS for Excel export -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <style>
     html, body { height: 100%; margin: 0; }
@@ -30,8 +30,9 @@
         <label class="text-xs text-gray-600">ผู้จัดการมิเตอร์ (Manager)
           <select id="managerFilter" class="w-full mt-1 rounded-lg border-gray-300 text-sm"></select>
         </label>
-        <label class="text-xs text-gray-600">รถมิเตอร์ (Truck)
-          <select id="truckFilter" class="w-full mt-1 rounded-lg border-gray-300 text-sm"></select>
+        <!-- เปลี่ยนจาก Truck → Route Day -->
+        <label class="text-xs text-gray-600">วันเดินรถ (Route Day)
+          <select id="dayFilter" class="w-full mt-1 rounded-lg border-gray-300 text-sm"></select>
         </label>
         <label class="text-xs text-gray-600">สถานะลูกค้า
           <select id="statusFilter" class="w-full mt-1 rounded-lg border-gray-300 text-sm">
@@ -53,7 +54,6 @@
       <div class="flex gap-2 flex-wrap">
         <button id="btnRefresh" class="px-3 py-2 text-sm rounded-lg bg-gray-900 text-white">รีเฟรชข้อมูล</button>
         <button id="btnReset" class="px-3 py-2 text-sm rounded-lg border">ล้างตัวกรอง</button>
-        <!-- NEW: Export button -->
         <button id="btnExport" class="px-3 py-2 text-sm rounded-lg bg-emerald-600 text-white">ส่งออก (Excel)</button>
       </div>
       <div class="rounded-xl border bg-white p-3">
@@ -90,53 +90,21 @@
       return rows.map(r => Object.fromEntries(r.map((v,i) => [cols[i] || `col${i+1}`, v])));
     }
 
-    // ---------- Helpers ----------
-    const normHex = (c) => {
-      if (!c) return "";
-      const raw = String(c).trim().replace(/^#/, "");
-      if (/^[0-9A-Fa-f]{6}$/.test(raw)) return "#" + raw.toUpperCase();
-      return "";
-    };
-    const normId = (id) => (id || "").toString().trim().toLowerCase();
-
-    let truckColorMap = {};
-    const getTruckColor = (id) => {
-      const key = normId(id);
-      return truckColorMap[key] || "";
-    };
-
     const uniqueSorted = (arr) => [...new Set(arr.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'th'));
     const gmapsUrl = (lat,lng) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(lat+","+lng)}`;
     const haversineKm=(a,b,c,d)=>{const R=6371,toRad=x=>x*Math.PI/180;const dLat=toRad(c-a),dLon=toRad(d-b);const h=Math.sin(dLat/2)**2+Math.cos(toRad(a))*Math.cos(toRad(c))*Math.sin(dLon/2)**2;return 2*R*Math.asin(Math.sqrt(h));};
 
-    // ── Google-style Pin (SVG) ─────────────────────────────
-    function makePinIcon(colorHex){
-      const c = (colorHex||'#EF4444').replace('#','');
-      const svg = `
-        <svg xmlns="http://www.w3.org/2000/svg" width="26" height="40" viewBox="0 0 26 40">
-          <defs>
-            <filter id="shadow" x="-20%" y="-10%" width="140%" height="140%">
-              <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" />
-              <feOffset dx="0" dy="1" result="o"/>
-              <feMerge><feMergeNode in="o"/><feMergeNode in="SourceGraphic"/></feMerge>
-            </filter>
-          </defs>
-          <path filter="url(#shadow)" d="M13 0C6.373 0 1 5.373 1 12c0 8.25 12 27 12 27s12-18.75 12-27C25 5.373 19.627 0 13 0z" fill="#${c}" stroke="#7a7a7a" stroke-width="0.6"/>
-          <circle cx="13" cy="12" r="5" fill="#fff"/>
-        </svg>`;
-      return L.icon({
-        iconUrl: 'data:image/svg+xml;utf8,' + encodeURIComponent(svg),
-        iconSize: [18,28],
-        iconAnchor: [9,28],
-        popupAnchor: [0,-24],
-        tooltipAnchor: [0,-24]
-      });
-    }
-    function leadPinColor(statusText){
-      const s = String(statusText || '').trim();
-      if (s === 'ปิดการขาย') return '#308320';
-      return '#EF4444';
-    }
+    // ── สีตามวัน (TH) ─────────────────────────────────────
+    const DAY_COLOR = {
+      'อาทิตย์':'#F97316', // orange
+      'จันทร์':'#F59E0B',   // amber
+      'อังคาร':'#0EA5E9',   // sky
+      'พุธ':'#10B981',      // emerald
+      'พฤหัสบดี':'#8B5CF6', // violet
+      'ศุกร์':'#EF4444',    // red/rose
+      'เสาร์':'#A855F7'     // fuchsia/purple
+    };
+    const getDayColor = (day) => DAY_COLOR[String(day||'').trim()] || '#16a34a';
 
     // ---------- แปลงสถานะ (อังกฤษ -> ไทย) ----------
     function mapStatusTH(raw){
@@ -159,11 +127,11 @@
 
     function tooltipHtml(obj,type){
       const fields = (type==='customer')
-        ? ['customer_id','customer_name','lastest_sales','_statusTH','branch','truck_id','manager_incharge','notes']
+        ? ['customer_id','customer_name','route_day','lastest_sales','_statusTH','branch','truck_id','manager_incharge','notes']
         : ['leads_name','status','province','district','nearest_truck_id','saler','branch','notes'];
       const rows = buildRowsHtml(obj, fields);
       const badge= type==='customer'
-        ? `<span class="badge" style="background:${getTruckColor(obj.truck_id)||'#16a34a'};color:white">${obj._statusTH||''}</span>`
+        ? `<span class="badge" style="background:${getDayColor(obj.route_day)};color:white">${obj.route_day || ''}</span>`
         : `<span class="badge" style="background:#2563eb;color:white">LEAD</span>`;
       return `<div class="text-sm">
         <div class="mb-1 font-bold">${obj.customer_name||obj.leads_name||obj.truck_id} ${badge}</div>
@@ -175,7 +143,7 @@
       const lat = parseFloat(obj.latitude||obj.lat||obj.lattitude);
       const lng = parseFloat(obj.longitude||obj.lng||obj.longtitude||obj.lon);
       const fields = (type==='customer')
-        ? ['customer_id','customer_name','lastest_sales','_statusTH','branch','truck_id','manager_incharge','notes']
+        ? ['customer_id','customer_name','route_day','lastest_sales','_statusTH','branch','truck_id','manager_incharge','notes']
         : ['leads_name','status','province','district','nearest_truck_id','saler','branch','notes'];
       const rows = buildRowsHtml(obj, fields);
       const gmBtn = (isFinite(lat)&&isFinite(lng))
@@ -188,10 +156,10 @@
     }
 
     function passFilters(item){
-      const b=branchFilter.value, m=managerFilter.value, t=truckFilter.value, s=statusFilter.value;
+      const b=branchFilter.value, m=managerFilter.value, d=dayFilter.value, s=statusFilter.value;
       if(b && (item.branch||'')!==b) return false;
       if(m && (item.manager_incharge||'')!==m) return false;
-      if(t && (item.truck_id||item.nearest_truck_id||'')!==t) return false;
+      if(d && (item.route_day||'')!==d) return false;            // NEW: filter by route_day
       if(s && (item._statusTH||'')!==s) return false;
       return true;
     }
@@ -217,11 +185,11 @@
     function render(){
       layerCustomers.clearLayers();layerLeads.clearLayers();layerTrucks.clearLayers();layerLines.clearLayers();
 
-      // Trucks
+      // Trucks (คงเดิม)
       data.trucks.forEach(t=>{
         const lat=+ (t.latitude||t.lat||t.lattitude), lng=+ (t.longitude||t.lng||t.longtitude||t.lon);
         if(!isFinite(lat)||!isFinite(lng)) return;
-        const col=normHex(t.color)||'#111827';
+        const col=(String(t.color||'').trim().replace(/^#/, '#')) || '#111827';
         L.circleMarker([lat,lng],{radius:7,color:col,weight:2,fillColor:'#fff',fillOpacity:1})
           .bindTooltip(`<div class="text-sm font-bold">${t.truck_id}</div>`,{className:'my',sticky:true})
           .addTo(layerTrucks);
@@ -230,30 +198,30 @@
       const cust = data.customers.filter(passFilters);
       const leads = (toggleLeads.checked? data.leads: []).filter(passFilters);
 
-      // Customers
+      // Customers : สีตาม route_day
       cust.forEach(c=>{
         const lat=+ (c.latitude||c.lat||c.lattitude), lng=+ (c.longitude||c.lng||c.longtitude||c.lon);
         if(!isFinite(lat)||!isFinite(lng)) return;
-        const col=getTruckColor(c.truck_id) || '#16a34a';
+        const col = getDayColor(c.route_day);
         const m = L.circleMarker([lat,lng],{
             radius:6,
             color:'#111827',
             weight:1,
             fillColor:col,
-            fillOpacity:0.6
+            fillOpacity:0.7
           })
           .bindTooltip(tooltipHtml(c,'customer'),{className:'my',sticky:true})
           .addTo(layerCustomers);
         m.on('click',()=>{ m.bindPopup(popupHtml(c,'customer'), {autoClose:true, closeOnClick:true, className:'my'}).openPopup(); });
       });
 
-      // Leads + nearest truck
+      // Leads + nearest truck (คงเดิม)
       const wantNearest = toggleNearest.checked;
       leads.forEach(l=>{
         const lat=+ (l.latitude||l.lat||l.lattitude), lng=+ (l.longitude||l.lng||l.longtitude||l.lon);
         if(!isFinite(lat)||!isFinite(lng)) return;
 
-        const pinCol = leadPinColor(l.status);
+        const pinCol = String(l.status||'').trim()==='ปิดการขาย' ? '#308320' : '#EF4444';
         const marker = L.marker([lat,lng], { icon: makePinIcon(pinCol) })
           .bindTooltip(tooltipHtml(l,'lead'), { className:'my', sticky:true })
           .addTo(layerLeads);
@@ -286,16 +254,8 @@
           fetchSheet(SHEETS.settings), fetchSheet(SHEETS.customers), fetchSheet(SHEETS.leads), fetchSheet(SHEETS.trucks)
         ]);
 
-        // สถานะลูกค้า → ไทย
+        // แปลงสถานะลูกค้า → ไทย
         const customersData = customersRaw.map(c => ({ ...c, _statusTH: mapStatusTH(c.status) }));
-
-        // สร้างแผนที่สีรถ
-        truckColorMap = {};
-        trucks.forEach(t=>{
-          const key = normId(t.truck_id);
-          const col = normHex(t.color);
-          if (key && col) truckColorMap[key] = col;
-        });
 
         data={settings, customers: customersData, leads, trucks};
 
@@ -306,27 +266,50 @@
               zoom = parseInt(findVal('ZOOM')||9);
         map.setView([cLat,cLng], zoom);
 
-        // ตัวเลือกในฟิลเตอร์
+        // ตั้งค่าตัวเลือกในฟิลเตอร์
         const setOpts=(el,opts)=>{ el.innerHTML=''; el.append(new Option('ทั้งหมด','')); opts.forEach(o=>el.append(new Option(o,o))); };
         setOpts(branchFilter,  uniqueSorted([ ...customersData.map(c=>c.branch), ...leads.map(l=>l.branch) ]));
         setOpts(managerFilter, uniqueSorted([ ...customersData.map(c=>c.manager_incharge), ...trucks.map(t=>t.manager_incharge) ]));
-        setOpts(truckFilter,   uniqueSorted(trucks.map(t=>t.truck_id)));
+        setOpts(dayFilter,     uniqueSorted(customersData.map(c=>c.route_day))); // NEW: วันเดินรถ
 
         render();
       }catch(err){ showError(err.message||String(err)); }
     }
 
-    // ---------- NEW: Export (filtered) to Excel ----------
+    // ── Google-style Pin (SVG) ─────────────────────────────
+    function makePinIcon(colorHex){
+      const c = (colorHex||'#EF4444').replace('#','');
+      const svg = `
+        <svg xmlns="http://www.w3.org/2000/svg" width="26" height="40" viewBox="0 0 26 40">
+          <defs>
+            <filter id="shadow" x="-20%" y="-10%" width="140%" height="140%">
+              <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" />
+              <feOffset dx="0" dy="1" result="o"/>
+              <feMerge><feMergeNode in="o"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+          </defs>
+          <path filter="url(#shadow)" d="M13 0C6.373 0 1 5.373 1 12c0 8.25 12 27 12 27s12-18.75 12-27C25 5.373 19.627 0 13 0z" fill="#${c}" stroke="#7a7a7a" stroke-width="0.6"/>
+          <circle cx="13" cy="12" r="5" fill="#fff"/>
+        </svg>`;
+      return L.icon({
+        iconUrl: 'data:image/svg+xml;utf8,' + encodeURIComponent(svg),
+        iconSize: [18,28],
+        iconAnchor: [9,28],
+        popupAnchor: [0,-24],
+        tooltipAnchor: [0,-24]
+      });
+    }
+
+    // ---------- Export (filtered) to Excel : เพิ่ม route_day และชื่อไฟล์ ----------
     function exportFilteredToExcel(){
       try{
-        // 1) เก็บข้อมูลตามตัวกรองปัจจุบัน
         const filteredCustomers = data.customers.filter(passFilters);
         const filteredLeads = (toggleLeads.checked ? data.leads : []).filter(passFilters);
 
-        // 2) กำหนดคอลัมน์ที่ต้องการส่งออก (เรียงสวยงาม + ชื่ออ่านง่าย)
         const customerColumns = [
           ['customer_id','Customer ID'],
           ['customer_name','ชื่อลูกค้า'],
+          ['route_day','วันเดินรถ'],
           ['_statusTH','สถานะลูกค้า (TH)'],
           ['branch','สาขา'],
           ['truck_id','รหัสรถมิเตอร์'],
@@ -349,47 +332,33 @@
           ['longitude','Longitude']
         ];
 
-        // 3) แปลงเป็นแถวข้อมูลตามหัวตาราง
-        const mapRows = (rows, columns) => {
-          return rows.map(r=>{
-            const obj={};
-            columns.forEach(([key,label])=>{
-              let v = r[key];
-              // ปัดเศษพิกัดให้สวยงาม (ถ้าเป็นตัวเลข)
-              if((key==='latitude'||key==='longitude') && v!==undefined && v!==null && v!==''){
-                const num = parseFloat(v);
-                v = isFinite(num) ? +num.toFixed(6) : '';
-              }
-              obj[label] = (v === undefined || v === null) ? '' : v;
-            });
-            return obj;
+        const mapRows = (rows, columns) => rows.map(r=>{
+          const obj={};
+          columns.forEach(([key,label])=>{
+            let v = r[key];
+            if((key==='latitude'||key==='longitude') && v!==''){
+              const num = parseFloat(v); v = isFinite(num) ? +num.toFixed(6) : '';
+            }
+            obj[label] = (v==null) ? '' : v;
           });
-        };
+          return obj;
+        });
 
-        const customerData = mapRows(filteredCustomers, customerColumns);
-        const leadData = mapRows(filteredLeads, leadColumns);
-
-        // 4) สร้าง Workbook + Worksheet
         const wb = XLSX.utils.book_new();
-        const wsCustomers = XLSX.utils.json_to_sheet(customerData, { origin: 'A1' });
-        const wsLeads = XLSX.utils.json_to_sheet(leadData, { origin: 'A1' });
-
-        // Auto-fit เฉพาะคร่าวๆ: กำหนดความกว้างคอลัมน์จากความยาว header
+        const wsCustomers = XLSX.utils.json_to_sheet(mapRows(filteredCustomers, customerColumns));
+        const wsLeads = XLSX.utils.json_to_sheet(mapRows(filteredLeads, leadColumns));
         const fitCols = (columns) => columns.map(([,label])=>({ wch: Math.max(12, label.length + 4) }));
         wsCustomers['!cols'] = fitCols(customerColumns);
         wsLeads['!cols'] = fitCols(leadColumns);
-
         XLSX.utils.book_append_sheet(wb, wsCustomers, 'Customers (filtered)');
         XLSX.utils.book_append_sheet(wb, wsLeads, 'Leads (filtered)');
 
-        // 5) ตั้งชื่อไฟล์ตามตัวกรอง
         const b=branchFilter.value || 'All';
         const m=managerFilter.value || 'All';
-        const t=truckFilter.value || 'All';
+        const d=dayFilter.value || 'All';
         const s=statusFilter.value || 'All';
         const dateStr = new Date().toISOString().slice(0,19).replace(/[:T]/g,'-');
-        const filename = `KCP-Export_${dateStr}_B-${b}_M-${m}_T-${t}_S-${s}.xlsx`.replace(/[\\/:*?"<>|]+/g,'-');
-
+        const filename = `KCP-Export_${dateStr}_B-${b}_M-${m}_D-${d}_S-${s}.xlsx`.replace(/[\\/:*?"<>|]+/g,'-');
         XLSX.writeFile(wb, filename);
       }catch(err){
         showError('ไม่สามารถส่งออกเป็น Excel ได้: ' + (err.message || String(err)));
@@ -398,9 +367,8 @@
 
     // UI
     btnRefresh.onclick = ()=>loadAndRender(true);
-    btnReset.onclick = ()=>{ [branchFilter,managerFilter,truckFilter,statusFilter].forEach(el=>el.value=""); render(); };
-    [branchFilter,managerFilter,truckFilter,statusFilter,toggleLeads,toggleNearest].forEach(el=> el.addEventListener('change',render));
-    // NEW: bind export button
+    btnReset.onclick = ()=>{ [branchFilter,managerFilter,dayFilter,statusFilter].forEach(el=>el.value=""); render(); };
+    [branchFilter,managerFilter,dayFilter,statusFilter,toggleLeads,toggleNearest].forEach(el=> el.addEventListener('change',render));
     btnExport.onclick = exportFilteredToExcel;
 
     loadAndRender();
